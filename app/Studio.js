@@ -78,13 +78,13 @@ export function Admin({db,save,t,initialTab}){
   const [tab,setTab]=useState(initialTab);
   const [edit,setEdit]=useState(null);
   const delivered=db.orders.filter(o=>o.stage===3);
-  function submit(e){
+  async function submit(e){
     e.preventDefault();
     const data=Object.fromEntries(new FormData(e.currentTarget));
     const source=photos.find(p=>p.image===data.image);
     const item={...source,...data,id:edit.id||Date.now(),name:data.brand.trim()+' '+data.model.trim(),brand:data.brand.trim(),category:data.category.trim(),price:Number(data.price),listPrice:Number(data.listPrice),stock:Number(data.stock)};
-    save({...db,items:edit.id?db.items.map(p=>p.id===edit.id?item:p):[item,...db.items]});
-    setEdit(null);
+    const saved=await save({...db,items:edit.id?db.items.map(p=>p.id===edit.id?item:p):[item,...db.items]});
+    if(saved!==false)setEdit(null);
   }
   return <div className="studio max-w-5xl mx-auto p-5 md:p-12">
     <h2>SOLE / {t('Demo admin')}</h2>

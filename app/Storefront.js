@@ -1,9 +1,11 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {sizes,footCm} from "./sizing";
 import mn from "./mn.json";
 import { salePercent, withListPrice, shades, featured, shoeTone, heroSequence } from "./catalog";
 import { initial, checkout } from "./store";
+import CloudAccount from "./CloudAccount";
+import {cloud,supabase,snapshot,saveAdmin,placeOrder} from "./supabase";
 import MyOrders from "./MyOrders";
 import { Account, Admin, Flow } from "./Studio";
 import ProductView from "./ProductView";
@@ -25,6 +27,27 @@ const btn =
   "rounded-full bg-(--cherry) px-6 py-3 font-bold text-white hover:bg-(--wine) transition";
 export default function Storefront({saleOnly=false}) {
   const [db, setDb] = useState(initial);
+  const [failure,fail]=useState("");
+  const [recovery,recover]=useState(false);
+  const [sending,send]=useState(false);
+  const revision=useRef(0);
+  async function refresh(){
+    const id=++revision.current;
+    try{
+      const next=await snapshot();
+      if(id!==revision.current)return;
+      setDb(next);
+      C(previous=>previous.flatMap(line=>{
+        const item=next.items.find(p=>p.id===line.id);
+        return item?[{...line,name:item.name,price:item.price,image:item.image}]:[];
+      }));
+      Limit(old=>old===250?Math.max(250,...next.items.map(p=>p.price)):old);
+      fail("");
+      return next;
+    }catch{
+      if(id===revision.current)fail("Supabase unavailable");
+    }
+  }
   const products = db.items;
   const maxPrice = Math.max(250, ...products.map((p) => p.price));
   const largestDiscount = Math.max(0,...products.map(salePercent));
@@ -34,11 +57,21 @@ export default function Storefront({saleOnly=false}) {
   const user = profile?.name || "";
   const heroProducts = heroSequence(products);
   function save(next) {
+    if(cloud)throw Error("Local demo is disabled");
     localStorage.setItem("sole-demo", JSON.stringify(next));
     setDb(next);
   }
-  function updateCatalog(next) {
-    save(next);
+  async function updateCatalog(next) {
+    if(cloud){
+      try{
+        await saveAdmin(db,next);
+        next=await refresh();
+        if(!next)return false;
+      }catch{
+        fail("Product changed");
+        return false;
+      }
+    }else save(next);
     resetFilters();
     Limit(Math.max(250, ...next.items.map((p) => p.price)));
     C((old) =>
@@ -85,7 +118,10 @@ export default function Storefront({saleOnly=false}) {
 
   const [language, setLanguage] = useState("mn");
   const [brand, setBrand] = useState("");
-  const t = (key) => (language === "mn" ? (mn[key] ?? key) : key);
+  const t = (key) => {
+    if(cloud && key==="Local demo · Use sample data only")key="Demo store · Use sample data only";
+    return language==="mn" ? (mn[key]??key) : key;
+  };
   useEffect(() => {
     const saved = localStorage.getItem("sole-language");
     if (saved === "en") setLanguage(saved);
@@ -120,7 +156,7 @@ export default function Storefront({saleOnly=false}) {
     );
   useEffect(() => {
     try {
-      const data = JSON.parse(localStorage.getItem("sole-demo") || "null");
+      const data = !cloud && JSON.parse(localStorage.getItem("sole-demo") || "null");
       if (data?.items?.length) {
         setDb({...data,items:data.items.map(withListPrice)});
         Limit(Math.max(250, ...data.items.map((p) => p.price)));
@@ -129,7 +165,23 @@ export default function Storefront({saleOnly=false}) {
       W(JSON.parse(localStorage.getItem("sole-wish") || "[]"));
     } catch {}
     R(true);
+    if(!cloud)return;
+    let subscription;
+    function sync(){void refresh()}
+    try{
+      subscription=supabase().auth.onAuthStateChange(event=>{
+        if(event==="PASSWORD_RECOVERY"){recover(true);P("login")}
+        if(event==="SIGNED_OUT"){setDb(initial);recover(false)}
+        if(event!=="TOKEN_REFRESHED")setTimeout(sync,0);
+      }).data.subscription;
+    }catch{fail("Supabase unavailable")}
+    sync();
+    window.addEventListener("focus",sync);
+    return ()=>{subscription?.unsubscribe();window.removeEventListener("focus",sync)};
   }, []);
+  useEffect(()=>{
+    if(cloud&&["orders","admin","adminOrders","sales"].includes(panel))void refresh();
+  },[panel]);
   useEffect(() => {
     if (ready) localStorage.setItem("sole-cart", JSON.stringify(cart));
   }, [cart, ready]);
@@ -194,6 +246,9 @@ export default function Storefront({saleOnly=false}) {
   }
   return (
     <main className="mx-auto max-w-[1440px] px-5 md:px-12">
+      {failure&&<div role="alert" className="fixed inset-x-4 top-3 z-[80] mx-auto max-w-lg rounded-xl bg-rose-950 p-4 text-white">
+        {t(failure)} <button onClick={()=>refresh()}>↻ {t("Retry")}</button>
+      </div>}
       <Header saleOnly={saleOnly}
         t={t}
         language={language}
@@ -481,7 +536,7 @@ export default function Storefront({saleOnly=false}) {
       <div className="studio-links mb-6 text-sm">
         <button onClick={() => P("orders")}>{t("My orders")}</button>
         <button onClick={() => P("flow")}>{t("User flow")} ↗</button>
-        <button onClick={() => P("admin")}>{t("Demo admin")} ↗</button>
+        {(!cloud||db.admin)&&<button onClick={() => P("admin")}>{t("Demo admin")} ↗</button>}
       </div>
       <footer className="border-t border-slate-200 py-8 text-sm text-slate-600">
         {t("SOLE. — Independent sneaker concept / Demo store")}
@@ -652,13 +707,15 @@ export default function Storefront({saleOnly=false}) {
               </>
             )}
             {panel === "login" && (
-              <Account db={db} save={save} t={t} signup={signup} open={P} />
+              cloud ? <CloudAccount db={db} t={t} signup={signup} open={P} recovery={recovery}
+                finishRecovery={()=>recover(false)} refresh={refresh}/> :
+                <Account db={db} save={save} t={t} signup={signup} open={P} />
             )}
             {panel === "orders" && <MyOrders db={db} t={t} language={language} shop={()=>{
               P("");
               requestAnimationFrame(()=>document.getElementById("shop")?.scrollIntoView());
             }}/>}
-            {["admin", "adminOrders", "sales"].includes(panel) && (
+            {["admin", "adminOrders", "sales"].includes(panel) && (cloud&&!db.admin ? <p className="p-10">{t("Admin access required")}</p> :
               <Admin
                 db={db}
                 t={t}
@@ -687,13 +744,29 @@ export default function Storefront({saleOnly=false}) {
                 }}
               />
             )}
-            {panel === "checkout" && (
+            {panel === "checkout" && (cloud&&!user ? <div className="studio">
+              <h2>{t("Sign in to order")}</h2>
+              <button onClick={()=>{A(false);P("login")}}>{t("Sign in")}</button>
+            </div> :
               <div className="studio">
                 <h2>{t("Checkout")}</h2>
                 <p>{t("Local demo · Use sample data only")}</p>
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
+                    if(cloud){
+                      if(sending)return;
+                      send(true);
+                      try{
+                        await placeOrder(cart,Object.fromEntries(new FormData(e.currentTarget)));
+                        C([]);P("success");
+                        await refresh();
+                      }catch(err){
+                        await refresh();
+                        P("cart");fail(t(err.message==="Stock limit reached"?err.message:"Order failed"));
+                      }finally{send(false)}
+                      return;
+                    }
                     const next = checkout(
                       db,
                       cart,
@@ -736,7 +809,7 @@ export default function Storefront({saleOnly=false}) {
                   <h3>
                     {t("Total")}: ${total}
                   </h3>
-                  <button className="primary">{t("Place demo order")}</button>
+                  <button disabled={sending||blocked||!cart.length} className="primary">{sending?"…":t("Place demo order")}</button>
                 </form>
               </div>
             )}

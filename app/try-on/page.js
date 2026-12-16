@@ -4,6 +4,7 @@ import {products,shades,shoeTone} from "../catalog";
 import dynamic from "next/dynamic";
 const WornShoes=dynamic(()=>import("../Shoe").then(m=>m.WornShoes),{ssr:false});
 import {sizes,footCm,closestSize} from "../sizing";
+import {cloud,catalog} from "../supabase";
 import mn from "../mn.json";
 
 const cuts = [
@@ -30,7 +31,10 @@ export default function TryOn(){
   useEffect(()=>{
     const query=new URLSearchParams(location.search);
     let items=products;
-    try{items=JSON.parse(localStorage.getItem("sole-demo"))?.items||items}catch{}
+    let cancelled=false;
+    async function load(){
+    try{items=cloud?await catalog():JSON.parse(localStorage.getItem("sole-demo"))?.items||items}catch{}
+    if(cancelled)return;
     const product=items.find(p=>p.id===Number(query.get("id")));
     const en=query.get("lang")==="en";
     document.documentElement.lang=en?"en":"mn";
@@ -40,6 +44,9 @@ export default function TryOn(){
     setSize(initial);
     setLength(footCm(initial));
     setInfo({product,variant,palette:variant?.slice(1),en});
+    }
+    load();
+    return ()=>{cancelled=true};
   },[]);
   if(!info)return null;
   const {product,variant,en}=info;
