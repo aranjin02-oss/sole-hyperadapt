@@ -1,20 +1,25 @@
-import { products } from "./catalog.js";
+import type { Store, Item, Line, Delivery } from "./types";
+import { products } from "./catalog";
 
-export const initial = {
+export const initial: Store = {
   items: products.map((p) => ({ ...p, stock: 20 })),
   accounts: [],
   orders: [],
   session: "",
 };
 export const stages = ["Pending", "Confirmed", "Shipped", "Delivered"];
-export const inventory = (items, cart) =>
+export const inventory = (items: Item[], cart: Line[]) =>
   items.map((p) => ({
     ...p,
     stock:
       p.stock -
       cart.filter((x) => x.id === p.id).reduce((sum, x) => sum + x.qty, 0),
   }));
-export function checkout(db, cart, delivery) {
+export function checkout(
+  db: Store,
+  cart: Line[],
+  delivery: Delivery,
+): Store | null {
   const items = inventory(db.items, cart);
   if (
     !cart.length ||
@@ -38,8 +43,8 @@ export function checkout(db, cart, delivery) {
   };
   return { ...db, items, orders: [order, ...db.orders] };
 }
-export async function digest(value, salt) {
-  const encode = (s) => new TextEncoder().encode(s);
+export async function digest(value: string, salt: string) {
+  const encode = (s: string) => new TextEncoder().encode(s);
   const key = await crypto.subtle.importKey(
     "raw",
     encode(value),

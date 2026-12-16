@@ -1,6 +1,6 @@
 # SOLE
 
-Next.js sneaker store with Mongolian and English UI, illustrated 3D previews and demo checkout. Payments and delivery are simulated.
+Next.js and TypeScript sneaker store with Mongolian and English UI, illustrated 3D previews and demo checkout. Payments and delivery are simulated.
 
 Run `npm ci`, then `npm run dev`. Open http://localhost:3000. Use Node 22 or newer.
 
@@ -22,4 +22,4 @@ With both environment variables absent the local demo remains available. Existin
 
 ## Checks
 
-Run `npm test` for isolated PostgreSQL tests using PGlite and stubbed Auth roles. Run `npm run build` for the production build. Live email redirects and API access require a connected Supabase project.
+Run `npm run typecheck` for strict TypeScript checks. Run `npm test` for isolated PostgreSQL tests using PGlite and stubbed Auth roles. Run `npm run build` for the production build. Live email redirects and API access require a connected Supabase project.

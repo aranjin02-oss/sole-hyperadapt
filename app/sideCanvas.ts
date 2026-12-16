@@ -1,19 +1,20 @@
-const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
-const rgb = (hex) =>
+const clamp = (n: number, min: number, max: number) =>
+  Math.max(min, Math.min(max, n));
+const rgb = (hex: string) =>
   hex
     .slice(1)
-    .match(/../g)
+    .match(/../g)!
     .map((v) => parseInt(v, 16));
 
 // Sample the upper and outsole independently along the shoe's length.
-export function profile(image) {
+export function profile(image: HTMLImageElement) {
   const canvas = document.createElement("canvas");
   const w = (canvas.width = image.width),
     h = (canvas.height = image.height);
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d")!;
   ctx.drawImage(image, 0, 0);
   const pixels = ctx.getImageData(0, 0, w, h);
-  const columns = [];
+  const columns: { x: number; top: number; bottom: number }[] = [];
   for (let x = 0; x < w; x++) {
     let top = h,
       bottom = 0;
@@ -26,10 +27,10 @@ export function profile(image) {
     if (bottom - top > 6) columns.push({ x, top, bottom });
   }
   const n = columns.length;
-  function section(t) {
+  function section(t: number) {
     const i = Math.round(t * (n - 1));
     const nearby = columns.slice(Math.max(0, i - 4), i + 5);
-    const mean = (k) =>
+    const mean = (k: "top" | "bottom") =>
       nearby.reduce((sum, c) => sum + c[k], 0) / nearby.length;
     const upper = ((0.5 - mean("top") / h) * 2 * h) / w;
     const lower = ((0.5 - mean("bottom") / h) * 2 * h) / w;
@@ -45,15 +46,15 @@ export function profile(image) {
 }
 
 export function sideCanvas(
-  { w, h, columns, pixels },
-  palette,
-  id,
+  { w, h, columns, pixels }: ReturnType<typeof profile>,
+  palette: string[] | undefined,
+  id: number,
   extend = false,
 ) {
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d")!;
   const frame = ctx.createImageData(w, h);
   const data = frame.data;
   data.set(pixels.data);

@@ -1,13 +1,14 @@
+import type { Item, Language, Translate } from "./types";
 import { useEffect, useRef, useState } from "react";
 import { products, shoeTone, salePercent } from "./catalog";
 
-const rgb = (hex) =>
+const rgb = (hex: string) =>
   hex
     .slice(1)
-    .match(/../g)
+    .match(/../g)!
     .map((v) => parseInt(v, 16));
-function Portrait({ product, id }) {
-  const canvas = useRef(null);
+function Portrait({ product, id }: { product: Item; id: number }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const image = new Image();
     image.onload = () => {
@@ -15,7 +16,7 @@ function Portrait({ product, id }) {
       if (!el) return;
       const w = (el.width = image.width),
         h = (el.height = image.height);
-      const ctx = el.getContext("2d");
+      const ctx = el.getContext("2d")!;
       ctx.drawImage(image, 0, 0);
       if (!product.palette) return;
       const frame = ctx.getImageData(0, 0, w, h),
@@ -79,6 +80,20 @@ export default function ProductView({
   toggle,
   children,
   viewer,
+}: {
+  product: Item;
+  original: Item;
+  size: number | null;
+  shades: string[][];
+  select: (p: Item) => void;
+  language: Language;
+  t: Translate;
+  index: number;
+  count: number;
+  saved: boolean;
+  toggle: () => void;
+  children: React.ReactNode;
+  viewer: React.ReactNode;
 }) {
   const [spin, setSpin] = useState(false);
   const id = products.find((p) => p.image === product.image)?.id || 1;
@@ -95,8 +110,12 @@ export default function ProductView({
             </svg>
             SOLE
           </div>
-          <a className="try-link" target="_blank" rel="noopener"
-            href={`/try-on?id=${product.id}&color=${encodeURIComponent(product.colorName||"Original")}&size=${size||""}&lang=${language}`}>
+          <a
+            className="try-link"
+            target="_blank"
+            rel="noopener"
+            href={`/try-on?id=${product.id}&color=${encodeURIComponent(product.colorName || "Original")}&size=${size || ""}&lang=${language}`}
+          >
             {en ? "Try on" : "Өмсөж үзэх"} ↗
           </a>
           <button
@@ -129,7 +148,12 @@ export default function ProductView({
             ★ {product.rating} &nbsp; / &nbsp; {t(product.category)}
           </span>
           <h2>{model}</h2>
-          <b>${product.price} {salePercent(product)>0 && <del className="text-base opacity-70">${product.listPrice}</del>}</b>
+          <b>
+            ${product.price}{" "}
+            {salePercent(product) > 0 && (
+              <del className="text-base opacity-70">${product.listPrice}</del>
+            )}
+          </b>
           <button onClick={() => setSpin(!spin)} aria-pressed={spin}>
             {spin ? (en ? "Photo" : "Зураг") : "360°"} &nbsp; ⟳
           </button>

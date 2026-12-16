@@ -1,19 +1,30 @@
 "use client";
+import type { Item, Store, Line, Signup, Language, Translate } from "./types";
+
 import { useState, useEffect, useRef } from "react";
-import {sizes,footCm} from "./sizing";
-import mn from "./mn.json";
-import { salePercent, withListPrice, shades, featured, shoeTone, heroSequence } from "./catalog";
+import { sizes, footCm } from "./sizing";
+import { deliveryFields } from "./types";
+import translations from "./mn.json";
+import {
+  salePercent,
+  withListPrice,
+  shades,
+  featured,
+  shoeTone,
+  heroSequence,
+} from "./catalog";
 import { initial, checkout } from "./store";
 import CloudAccount from "./CloudAccount";
-import {cloud,supabase,snapshot,saveAdmin,placeOrder} from "./supabase";
+import { cloud, supabase, snapshot, saveAdmin, placeOrder } from "./supabase";
 import MyOrders from "./MyOrders";
 import { Account, Admin, Flow } from "./Studio";
 import ProductView from "./ProductView";
 import Header from "./Header";
 import dynamic from "next/dynamic";
 
+const mn: Record<string, string> = translations;
 const Shoe = dynamic(() => import("./Shoe"), { ssr: false });
-function ProductPhoto({ product, t }) {
+function ProductPhoto({ product, t }: { product: Item; t: Translate }) {
   return (
     <Shoe
       src={"/" + product.image + ".webp"}
@@ -25,60 +36,76 @@ function ProductPhoto({ product, t }) {
 }
 const btn =
   "rounded-full bg-(--cherry) px-6 py-3 font-bold text-white hover:bg-(--wine) transition";
-export default function Storefront({saleOnly=false}) {
+export default function Storefront({ saleOnly = false }) {
   const [db, setDb] = useState(initial);
-  const [failure,fail]=useState("");
-  const [recovery,recover]=useState(false);
-  const [sending,send]=useState(false);
-  const revision=useRef(0);
-  async function refresh(){
-    const id=++revision.current;
-    try{
-      const next=await snapshot();
-      if(id!==revision.current)return;
+  const [failure, fail] = useState("");
+  const [recovery, recover] = useState(false);
+  const [sending, send] = useState(false);
+  const revision = useRef(0);
+  async function refresh() {
+    const id = ++revision.current;
+    try {
+      const next = await snapshot();
+      if (id !== revision.current) return;
       setDb(next);
-      C(previous=>previous.flatMap(line=>{
-        const item=next.items.find(p=>p.id===line.id);
-        return item?[{...line,name:item.name,price:item.price,image:item.image}]:[];
-      }));
-      Limit(old=>old===250?Math.max(250,...next.items.map(p=>p.price)):old);
+      C((previous) =>
+        previous.flatMap((line) => {
+          const item = next.items.find((p) => p.id === line.id);
+          return item
+            ? [
+                {
+                  ...line,
+                  name: item.name,
+                  price: item.price,
+                  image: item.image,
+                },
+              ]
+            : [];
+        }),
+      );
+      Limit((old) =>
+        old === 250 ? Math.max(250, ...next.items.map((p) => p.price)) : old,
+      );
       fail("");
       return next;
-    }catch{
-      if(id===revision.current)fail("Supabase unavailable");
+    } catch {
+      if (id === revision.current) fail("Supabase unavailable");
     }
   }
   const products = db.items;
   const maxPrice = Math.max(250, ...products.map((p) => p.price));
-  const largestDiscount = Math.max(0,...products.map(salePercent));
-  const listing = saleOnly ? products.filter(p=>salePercent(p)>0) : products;
-  const brands = [...new Set(listing.map(p => p.brand))];
+  const largestDiscount = Math.max(0, ...products.map(salePercent));
+  const listing = saleOnly
+    ? products.filter((p) => salePercent(p) > 0)
+    : products;
+  const brands = [...new Set(listing.map((p) => p.brand))];
   const profile = db.accounts.find((a) => a.email === db.session);
   const user = profile?.name || "";
   const heroProducts = heroSequence(products);
-  function save(next) {
-    if(cloud)throw Error("Local demo is disabled");
+  function save(next: Store) {
+    if (cloud) throw Error("Local demo is disabled");
     localStorage.setItem("sole-demo", JSON.stringify(next));
     setDb(next);
   }
-  async function updateCatalog(next) {
-    if(cloud){
-      try{
-        await saveAdmin(db,next);
-        next=await refresh();
-        if(!next)return false;
-      }catch{
+  async function updateCatalog(next: Store) {
+    if (cloud) {
+      try {
+        await saveAdmin(db, next);
+        const refreshed = await refresh();
+        if (!refreshed) return false;
+        next = refreshed;
+      } catch {
         fail("Product changed");
         return false;
       }
-    }else save(next);
+    } else save(next);
     resetFilters();
     Limit(Math.max(250, ...next.items.map((p) => p.price)));
     C((old) =>
       old
         .filter((line) => next.items.some((p) => p.id === line.id))
         .map((line) => {
-          const p = next.items.find((p) => p.id === line.id);
+          const p = next.items.find((p) => p.id === line.id)!;
           return { ...line, name: p.name, price: p.price };
         }),
     );
@@ -87,40 +114,42 @@ export default function Storefront({saleOnly=false}) {
   const [filter, F] = useState("All"),
     [search, Q] = useState(""),
     [selected, S] = useState(products[0]),
-    [size, Z] = useState(null),
-    [cart, C] = useState([]),
+    [size, Z] = useState<number | null>(null),
+    [cart, C] = useState<Line[]>([]),
     [panel, P] = useState(""),
     [ready, R] = useState(false),
     [notice, N] = useState(""),
-    [signup, A] = useState(false),
+    [signup, A] = useState<Signup>(false),
     [sort, Sort] = useState("featured"),
     [limit, Limit] = useState(250),
-    [wish, W] = useState([]);
-  const [step,setStep]=useState(0);
-  const [paused,setPaused]=useState(false);
-  const [dragging,setDragging]=useState(false);
-  const count=heroProducts.length;
-  const heroIndex=((step%count)+count)%count;
-  const hero=heroProducts[heroIndex];
-  const playing=!paused&&!panel&&!dragging&&!saleOnly;
-  useEffect(()=>{
-    if(window.matchMedia("(prefers-reduced-motion: reduce)").matches)setPaused(true);
-  },[]);
-  useEffect(()=>{
-    if(!playing||count<2)return;
-    const timer=setTimeout(()=>setStep(n=>n+1),8000);
-    return ()=>clearTimeout(timer);
-  },[step,playing,count]);
-  function showShoe(index){
-    const distance=(index-heroIndex+count)%count;
-    setStep(n=>n+(distance>count/2?distance-count:distance));
+    [wish, W] = useState<number[]>([]);
+  const [step, setStep] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const count = heroProducts.length;
+  const heroIndex = ((step % count) + count) % count;
+  const hero = heroProducts[heroIndex];
+  const playing = !paused && !panel && !dragging && !saleOnly;
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+      setPaused(true);
+  }, []);
+  useEffect(() => {
+    if (!playing || count < 2) return;
+    const timer = setTimeout(() => setStep((n) => n + 1), 8000);
+    return () => clearTimeout(timer);
+  }, [step, playing, count]);
+  function showShoe(index: number) {
+    const distance = (index - heroIndex + count) % count;
+    setStep((n) => n + (distance > count / 2 ? distance - count : distance));
   }
 
-  const [language, setLanguage] = useState("mn");
+  const [language, setLanguage] = useState<Language>("mn");
   const [brand, setBrand] = useState("");
-  const t = (key) => {
-    if(cloud && key==="Local demo · Use sample data only")key="Demo store · Use sample data only";
-    return language==="mn" ? (mn[key]??key) : key;
+  const t: Translate = (key) => {
+    if (cloud && key === "Local demo · Use sample data only")
+      key = "Demo store · Use sample data only";
+    return language === "mn" ? (mn[key] ?? key) : key;
   };
   useEffect(() => {
     const saved = localStorage.getItem("sole-language");
@@ -156,43 +185,59 @@ export default function Storefront({saleOnly=false}) {
     );
   useEffect(() => {
     try {
-      const data = !cloud && JSON.parse(localStorage.getItem("sole-demo") || "null");
+      const data: Store | null = cloud
+        ? null
+        : JSON.parse(localStorage.getItem("sole-demo") || "null");
       if (data?.items?.length) {
-        setDb({...data,items:data.items.map(withListPrice)});
+        setDb({ ...data, items: data.items.map(withListPrice) });
         Limit(Math.max(250, ...data.items.map((p) => p.price)));
       }
       C(JSON.parse(localStorage.getItem("sole-cart") || "[]"));
       W(JSON.parse(localStorage.getItem("sole-wish") || "[]"));
     } catch {}
     R(true);
-    if(!cloud)return;
-    let subscription;
-    function sync(){void refresh()}
-    try{
-      subscription=supabase().auth.onAuthStateChange(event=>{
-        if(event==="PASSWORD_RECOVERY"){recover(true);P("login")}
-        if(event==="SIGNED_OUT"){setDb(initial);recover(false)}
-        if(event!=="TOKEN_REFRESHED")setTimeout(sync,0);
+    if (!cloud) return;
+    let subscription: { unsubscribe(): void } | undefined;
+    function sync() {
+      void refresh();
+    }
+    try {
+      subscription = supabase().auth.onAuthStateChange((event) => {
+        if (event === "PASSWORD_RECOVERY") {
+          recover(true);
+          P("login");
+        }
+        if (event === "SIGNED_OUT") {
+          setDb(initial);
+          recover(false);
+        }
+        if (event !== "TOKEN_REFRESHED") setTimeout(sync, 0);
       }).data.subscription;
-    }catch{fail("Supabase unavailable")}
+    } catch {
+      fail("Supabase unavailable");
+    }
     sync();
-    window.addEventListener("focus",sync);
-    return ()=>{subscription?.unsubscribe();window.removeEventListener("focus",sync)};
+    window.addEventListener("focus", sync);
+    return () => {
+      subscription?.unsubscribe();
+      window.removeEventListener("focus", sync);
+    };
   }, []);
-  useEffect(()=>{
-    if(cloud&&["orders","admin","adminOrders","sales"].includes(panel))void refresh();
-  },[panel]);
+  useEffect(() => {
+    if (cloud && ["orders", "admin", "adminOrders", "sales"].includes(panel))
+      void refresh();
+  }, [panel]);
   useEffect(() => {
     if (ready) localStorage.setItem("sole-cart", JSON.stringify(cart));
   }, [cart, ready]);
-  useEffect(()=>{
-    if(ready)localStorage.setItem("sole-wish",JSON.stringify(wish));
-  },[wish,ready]);
+  useEffect(() => {
+    if (ready) localStorage.setItem("sole-wish", JSON.stringify(wish));
+  }, [wish, ready]);
   useEffect(() => {
     if (!panel) return;
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const close = (event) => {
+    const close = (event: KeyboardEvent) => {
       if (event.key === "Escape") P("");
     };
     window.addEventListener("keydown", close);
@@ -202,7 +247,7 @@ export default function Storefront({saleOnly=false}) {
     };
   }, [panel]);
   const original = products.find((p) => p.id === selected.id) || selected;
-  const available = (id) =>
+  const available = (id: number) =>
     (products.find((p) => p.id === id)?.stock || 0) -
     cart.filter((x) => x.id === id).reduce((n, x) => n + x.qty, 0);
   const blocked = cart.some(
@@ -236,8 +281,8 @@ export default function Storefront({saleOnly=false}) {
     N("Added to your bag.");
     P("cart");
   }
-  function qty(key, d) {
-    if (d > 0 && available(cart.find((x) => x.key === key).id) <= 0) return;
+  function qty(key: string, d: number) {
+    if (d > 0 && available(cart.find((x) => x.key === key)!.id) <= 0) return;
     C((old) =>
       old
         .map((x) => (x.key === key ? { ...x, qty: x.qty + d } : x))
@@ -246,10 +291,16 @@ export default function Storefront({saleOnly=false}) {
   }
   return (
     <main className="mx-auto max-w-[1440px] px-5 md:px-12">
-      {failure&&<div role="alert" className="fixed inset-x-4 top-3 z-[80] mx-auto max-w-lg rounded-xl bg-rose-950 p-4 text-white">
-        {t(failure)} <button onClick={()=>refresh()}>↻ {t("Retry")}</button>
-      </div>}
-      <Header saleOnly={saleOnly}
+      {failure && (
+        <div
+          role="alert"
+          className="fixed inset-x-4 top-3 z-[80] mx-auto max-w-lg rounded-xl bg-rose-950 p-4 text-white"
+        >
+          {t(failure)} <button onClick={() => refresh()}>↻ {t("Retry")}</button>
+        </div>
+      )}
+      <Header
+        saleOnly={saleOnly}
         t={t}
         language={language}
         setLanguage={setLanguage}
@@ -259,114 +310,180 @@ export default function Storefront({saleOnly=false}) {
         openPanel={P}
         resetSignup={A}
       />
-      {saleOnly ? <a href="/#shop" className="inline-block my-4 font-semibold text-(--cherry)">← {t("All sneakers")}</a> : <>
-      <section
-        style={{ "--shoe-tone": shoeTone(hero) }}
-        className="hero relative grid items-center gap-4 overflow-hidden rounded-3xl py-5 md:grid-cols-[.9fr_1.1fr]"
-      >
-        <div className="z-10 px-4 md:px-10">
-          <p className="mb-3 tracking-widest">{t("NEW COLLECTION")}</p>
-          <h1 className="text-[clamp(1.6rem,7.6vw,4.3rem)] md:text-[clamp(1.8rem,4.6vw,4.3rem)] leading-[.9] font-black italic tracking-tighter">
-            {hero.brand.toUpperCase()}
-            <br />
-            {hero.name.slice(hero.brand.length + 1).toUpperCase()}
-          </h1>
-          <p className="my-5 max-w-sm">
-            {hero.id === featured.id
-              ? t(
-                  "Next-gen performance with adaptive fit, cloud-like comfort, and bold style.",
-                )
-              : `${t(hero.category)} · $${hero.price} · ★ ${hero.rating}`}
-          </p>
-          <div className="flex flex-wrap gap-3">
-            <button
-              className="rounded-full px-6 py-3 font-bold"
-              onClick={() => {
-                S(hero);
-                Z(null);
-                N("");
-                P("product");
-              }}
-            >
-              {t("Shop Now →")}
-            </button>
-            <a href="#shop" className="rounded-full border px-6 py-3">
-              {t("Explore")}
-            </a>
-          </div>
-          {hero.id === featured.id && (
-            <div className="mt-7 flex flex-wrap gap-5 text-sm">
-              <span>{t("◈ Lightweight")}</span>
-              <span>{t("◈ Adaptive Fit")}</span>
-              <span>{t("◈ Cushioning")}</span>
-            </div>
-          )}
-        </div>
-        <div className="shoe-carousel" role="region" aria-label={t("THE COLLECTION")}>
-          <div className="shoe-orbit">
-            <div className="orbit-model" onPointerDown={()=>setDragging(true)}
-              onLostPointerCapture={()=>setDragging(false)} onPointerCancel={()=>setDragging(false)}
-              onPointerUp={()=>setDragging(false)}>
-              <Shoe src={"/"+hero.image+".webp"} alt={hero.name} id={hero.id}
-                speed={playing?Math.PI/4:0} />
-            </div>
-            {heroProducts.map((item,i)=>
-              <button key={item.id} className="orbit-item" aria-label={item.name} title={item.name}
-                aria-pressed={heroIndex===i} onClick={()=>showShoe(i)}
-                style={{"--orbit-angle":((i-step)*360/count)+"deg"}}>
-                <img src={"/"+item.image+".webp"} alt="" draggable={false}/>
-              </button>
-            )}
-          </div>
-          <div className="orbit-controls">
-            <button aria-label={language==="mn"?"Өмнөх пүүз":"Previous sneaker"} onClick={()=>setStep(n=>n-1)}>←</button>
-            <span>{String(heroIndex+1).padStart(2,"0")} / {count}</span>
-            <button aria-label={language==="mn"?"Дараагийн пүүз":"Next sneaker"} onClick={()=>setStep(n=>n+1)}>→</button>
-            <button aria-label={paused?(language==="mn"?"Үргэлжлүүлэх":"Play"):(language==="mn"?"Түр зогсоох":"Pause")}
-              onClick={()=>setPaused(!paused)}>{paused?"▶":"Ⅱ"}</button>
-          </div>
-        </div>
-      </section>
-      <section
-        id="collections"
-        className="my-5 grid grid-cols-2 gap-3 md:grid-cols-5"
-      >
-        {["Running", "Basketball", "Lifestyle", "Training", "Outdoor"].map(
-          (x, i) => (
-            <button
-              key={x}
-              onClick={() => {
-                resetFilters();
-                F(x);
-                document.getElementById("shop").scrollIntoView();
-              }}
-              className="rounded-2xl border border-slate-200 bg-gradient-to-br from-[#ffffff] to-[#fff4ed] p-4 text-left"
-            >
-              <b>{t(x)}</b>
-              <p className="text-xs text-slate-600">
-                {t(
-                  [
-                    "High performance",
-                    "Made for control",
-                    "Everyday style",
-                    "Built for power",
-                    "All-terrain grip",
-                  ][i],
-                )}
+      {saleOnly ? (
+        <a
+          href="/#shop"
+          className="inline-block my-4 font-semibold text-(--cherry)"
+        >
+          ← {t("All sneakers")}
+        </a>
+      ) : (
+        <>
+          <section
+            style={{ "--shoe-tone": shoeTone(hero) }}
+            className="hero relative grid items-center gap-4 overflow-hidden rounded-3xl py-5 md:grid-cols-[.9fr_1.1fr]"
+          >
+            <div className="z-10 px-4 md:px-10">
+              <p className="mb-3 tracking-widest">{t("NEW COLLECTION")}</p>
+              <h1 className="text-[clamp(1.6rem,7.6vw,4.3rem)] md:text-[clamp(1.8rem,4.6vw,4.3rem)] leading-[.9] font-black italic tracking-tighter">
+                {hero.brand.toUpperCase()}
+                <br />
+                {hero.name.slice(hero.brand.length + 1).toUpperCase()}
+              </h1>
+              <p className="my-5 max-w-sm">
+                {hero.id === featured.id
+                  ? t(
+                      "Next-gen performance with adaptive fit, cloud-like comfort, and bold style.",
+                    )
+                  : `${t(hero.category)} · $${hero.price} · ★ ${hero.rating}`}
               </p>
-            </button>
-          ),
-        )}
-      </section>
-      </>}
+              <div className="flex flex-wrap gap-3">
+                <button
+                  className="rounded-full px-6 py-3 font-bold"
+                  onClick={() => {
+                    S(hero);
+                    Z(null);
+                    N("");
+                    P("product");
+                  }}
+                >
+                  {t("Shop Now →")}
+                </button>
+                <a href="#shop" className="rounded-full border px-6 py-3">
+                  {t("Explore")}
+                </a>
+              </div>
+              {hero.id === featured.id && (
+                <div className="mt-7 flex flex-wrap gap-5 text-sm">
+                  <span>{t("◈ Lightweight")}</span>
+                  <span>{t("◈ Adaptive Fit")}</span>
+                  <span>{t("◈ Cushioning")}</span>
+                </div>
+              )}
+            </div>
+            <div
+              className="shoe-carousel"
+              role="region"
+              aria-label={t("THE COLLECTION")}
+            >
+              <div className="shoe-orbit">
+                <div
+                  className="orbit-model"
+                  onPointerDown={() => setDragging(true)}
+                  onLostPointerCapture={() => setDragging(false)}
+                  onPointerCancel={() => setDragging(false)}
+                  onPointerUp={() => setDragging(false)}
+                >
+                  <Shoe
+                    src={"/" + hero.image + ".webp"}
+                    alt={hero.name}
+                    id={hero.id}
+                    speed={playing ? Math.PI / 4 : 0}
+                  />
+                </div>
+                {heroProducts.map((item, i) => (
+                  <button
+                    key={item.id}
+                    className="orbit-item"
+                    aria-label={item.name}
+                    title={item.name}
+                    aria-pressed={heroIndex === i}
+                    onClick={() => showShoe(i)}
+                    style={{
+                      "--orbit-angle": ((i - step) * 360) / count + "deg",
+                    }}
+                  >
+                    <img
+                      src={"/" + item.image + ".webp"}
+                      alt=""
+                      draggable={false}
+                    />
+                  </button>
+                ))}
+              </div>
+              <div className="orbit-controls">
+                <button
+                  aria-label={
+                    language === "mn" ? "Өмнөх пүүз" : "Previous sneaker"
+                  }
+                  onClick={() => setStep((n) => n - 1)}
+                >
+                  ←
+                </button>
+                <span>
+                  {String(heroIndex + 1).padStart(2, "0")} / {count}
+                </span>
+                <button
+                  aria-label={
+                    language === "mn" ? "Дараагийн пүүз" : "Next sneaker"
+                  }
+                  onClick={() => setStep((n) => n + 1)}
+                >
+                  →
+                </button>
+                <button
+                  aria-label={
+                    paused
+                      ? language === "mn"
+                        ? "Үргэлжлүүлэх"
+                        : "Play"
+                      : language === "mn"
+                        ? "Түр зогсоох"
+                        : "Pause"
+                  }
+                  onClick={() => setPaused(!paused)}
+                >
+                  {paused ? "▶" : "Ⅱ"}
+                </button>
+              </div>
+            </div>
+          </section>
+          <section
+            id="collections"
+            className="my-5 grid grid-cols-2 gap-3 md:grid-cols-5"
+          >
+            {["Running", "Basketball", "Lifestyle", "Training", "Outdoor"].map(
+              (x, i) => (
+                <button
+                  key={x}
+                  onClick={() => {
+                    resetFilters();
+                    F(x);
+                    document.getElementById("shop")?.scrollIntoView();
+                  }}
+                  className="rounded-2xl border border-slate-200 bg-gradient-to-br from-[#ffffff] to-[#fff4ed] p-4 text-left"
+                >
+                  <b>{t(x)}</b>
+                  <p className="text-xs text-slate-600">
+                    {t(
+                      [
+                        "High performance",
+                        "Made for control",
+                        "Everyday style",
+                        "Built for power",
+                        "All-terrain grip",
+                      ][i],
+                    )}
+                  </p>
+                </button>
+              ),
+            )}
+          </section>
+        </>
+      )}
       <section id="shop" className="border-t border-slate-200 py-12">
         <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-xs tracking-widest text-(--cherry)">
               {t("THE COLLECTION")}
             </p>
-            {saleOnly ? <h1 className="text-4xl font-black text-(--cherry)">{t("Sale sneakers")}</h1> :
-              <h2 className="text-4xl font-black">{t("Trending Now")}</h2>}
+            {saleOnly ? (
+              <h1 className="text-4xl font-black text-(--cherry)">
+                {t("Sale sneakers")}
+              </h1>
+            ) : (
+              <h2 className="text-4xl font-black">{t("Trending Now")}</h2>
+            )}
           </div>
           <input
             id="search"
@@ -377,7 +494,7 @@ export default function Storefront({saleOnly=false}) {
           />
         </div>
         <div className="mb-6 flex flex-wrap gap-2">
-          {["All", ...new Set(listing.map(p=>p.category))].map((x) => (
+          {["All", ...new Set(listing.map((p) => p.category))].map((x) => (
             <button
               key={x}
               onClick={() => F(x)}
@@ -451,7 +568,11 @@ export default function Storefront({saleOnly=false}) {
               }}
               className="relative overflow-hidden rounded-2xl border border-slate-200 bg-[#ffffff] text-left hover:border-(--cherry)"
             >
-              {salePercent(x)>0 && <span className="absolute top-2 left-2 rounded-full bg-(--cherry) px-3 py-1 text-xs font-bold text-white">−{salePercent(x)}%</span>}
+              {salePercent(x) > 0 && (
+                <span className="absolute top-2 left-2 rounded-full bg-(--cherry) px-3 py-1 text-xs font-bold text-white">
+                  −{salePercent(x)}%
+                </span>
+              )}
               <div className="h-28 sm:h-36">
                 <img
                   src={"/" + x.image + ".webp"}
@@ -463,7 +584,14 @@ export default function Storefront({saleOnly=false}) {
                 <p className="text-xs text-slate-600">{t(x.category)}</p>
                 <h3 className="font-bold">{x.name}</h3>
                 <p className="mt-2 flex flex-wrap gap-2 justify-between text-(--cherry)">
-                  <span><b>${x.price}</b> {salePercent(x)>0 && <del className="text-sm text-slate-500">${x.listPrice}</del>}</span>
+                  <span>
+                    <b>${x.price}</b>{" "}
+                    {salePercent(x) > 0 && (
+                      <del className="text-sm text-slate-500">
+                        ${x.listPrice}
+                      </del>
+                    )}
+                  </span>
                   <span className="text-amber-700">★ {x.rating}</span>
                 </p>
                 <span className="mt-3 block rounded-xl bg-(--blush) text-(--wine) p-2 text-center text-sm">
@@ -473,17 +601,21 @@ export default function Storefront({saleOnly=false}) {
             </button>
           ))}
         </div>
-        {!saleOnly && largestDiscount>0 && <a className="sale-banner" href="/sale">
-          <div>
-            <h3>
-              {language==="en" && <span>Up to</span>}
-              <strong>{largestDiscount}%</strong>
-              <span>{language==="mn" ? "хүртэл хямдрал" : "off"}</span>
-            </h3>
-            <span className="sale-action">{t("Shop Sale")} <span aria-hidden="true">↗</span></span>
-          </div>
-          <img src="/shoe4-hd.webp" alt="" />
-        </a>}
+        {!saleOnly && largestDiscount > 0 && (
+          <a className="sale-banner" href="/sale">
+            <div>
+              <h3>
+                {language === "en" && <span>Up to</span>}
+                <strong>{largestDiscount}%</strong>
+                <span>{language === "mn" ? "хүртэл хямдрал" : "off"}</span>
+              </h3>
+              <span className="sale-action">
+                {t("Shop Sale")} <span aria-hidden="true">↗</span>
+              </span>
+            </div>
+            <img src="/shoe4-hd.webp" alt="" />
+          </a>
+        )}
       </section>
       <section
         id="about"
@@ -536,7 +668,9 @@ export default function Storefront({saleOnly=false}) {
       <div className="studio-links mb-6 text-sm">
         <button onClick={() => P("orders")}>{t("My orders")}</button>
         <button onClick={() => P("flow")}>{t("User flow")} ↗</button>
-        {(!cloud||db.admin)&&<button onClick={() => P("admin")}>{t("Demo admin")} ↗</button>}
+        {(!cloud || db.admin) && (
+          <button onClick={() => P("admin")}>{t("Demo admin")} ↗</button>
+        )}
       </div>
       <footer className="border-t border-slate-200 py-8 text-sm text-slate-600">
         {t("SOLE. — Independent sneaker concept / Demo store")}
@@ -550,13 +684,21 @@ export default function Storefront({saleOnly=false}) {
             key={panel}
             role="dialog"
             aria-modal="true"
-            aria-label={panel === "product" ? selected.name : panel === "orders" ? t("My orders") : panel}
+            aria-label={
+              panel === "product"
+                ? selected.name
+                : panel === "orders"
+                  ? t("My orders")
+                  : panel
+            }
             className={
-              panel === "orders" ? "order-dialog" : wide
-                ? "relative h-full w-full overflow-y-auto bg-[#ffffff]"
-                : panel === "login"
-                  ? "relative my-auto w-full max-w-md rounded-[32px] border border-slate-200 bg-white p-8 shadow-[0_0_80px_#861d381a] backdrop-blur-2xl"
-                  : "h-full w-full max-w-lg overflow-y-auto border-l border-slate-200 bg-[#ffffff] p-6"
+              panel === "orders"
+                ? "order-dialog"
+                : wide
+                  ? "relative h-full w-full overflow-y-auto bg-[#ffffff]"
+                  : panel === "login"
+                    ? "relative my-auto w-full max-w-md rounded-[32px] border border-slate-200 bg-white p-8 shadow-[0_0_80px_#861d381a] backdrop-blur-2xl"
+                    : "h-full w-full max-w-lg overflow-y-auto border-l border-slate-200 bg-[#ffffff] p-6"
             }
             onClick={(e) => e.stopPropagation()}
           >
@@ -565,9 +707,11 @@ export default function Storefront({saleOnly=false}) {
               className={
                 panel === "product"
                   ? "edition-close"
-                  : panel === "orders" ? "order-close" : wide
-                    ? "fixed right-5 top-5 z-10 size-11 rounded-full border border-slate-300 bg-white text-2xl"
-                    : "float-right text-2xl"
+                  : panel === "orders"
+                    ? "order-close"
+                    : wide
+                      ? "fixed right-5 top-5 z-10 size-11 rounded-full border border-slate-300 bg-white text-2xl"
+                      : "float-right text-2xl"
               }
               onClick={() => P("")}
               aria-label={t("Close")}
@@ -706,29 +850,50 @@ export default function Storefront({saleOnly=false}) {
                 </button>
               </>
             )}
-            {panel === "login" && (
-              cloud ? <CloudAccount db={db} t={t} signup={signup} open={P} recovery={recovery}
-                finishRecovery={()=>recover(false)} refresh={refresh}/> :
+            {panel === "login" &&
+              (cloud ? (
+                <CloudAccount
+                  db={db}
+                  t={t}
+                  signup={signup}
+                  open={P}
+                  recovery={recovery}
+                  finishRecovery={() => recover(false)}
+                  refresh={refresh}
+                />
+              ) : (
                 <Account db={db} save={save} t={t} signup={signup} open={P} />
-            )}
-            {panel === "orders" && <MyOrders db={db} t={t} language={language} shop={()=>{
-              P("");
-              requestAnimationFrame(()=>document.getElementById("shop")?.scrollIntoView());
-            }}/>}
-            {["admin", "adminOrders", "sales"].includes(panel) && (cloud&&!db.admin ? <p className="p-10">{t("Admin access required")}</p> :
-              <Admin
+              ))}
+            {panel === "orders" && (
+              <MyOrders
                 db={db}
                 t={t}
-                save={updateCatalog}
-                initialTab={
-                  panel === "admin"
-                    ? "Inventory"
-                    : panel === "sales"
-                      ? "Sales"
-                      : "Orders"
-                }
+                language={language}
+                shop={() => {
+                  P("");
+                  requestAnimationFrame(() =>
+                    document.getElementById("shop")?.scrollIntoView(),
+                  );
+                }}
               />
             )}
+            {["admin", "adminOrders", "sales"].includes(panel) &&
+              (cloud && !db.admin ? (
+                <p className="p-10">{t("Admin access required")}</p>
+              ) : (
+                <Admin
+                  db={db}
+                  t={t}
+                  save={updateCatalog}
+                  initialTab={
+                    panel === "admin"
+                      ? "Inventory"
+                      : panel === "sales"
+                        ? "Sales"
+                        : "Orders"
+                  }
+                />
+              ))}
             {panel === "flow" && (
               <Flow
                 t={t}
@@ -744,75 +909,106 @@ export default function Storefront({saleOnly=false}) {
                 }}
               />
             )}
-            {panel === "checkout" && (cloud&&!user ? <div className="studio">
-              <h2>{t("Sign in to order")}</h2>
-              <button onClick={()=>{A(false);P("login")}}>{t("Sign in")}</button>
-            </div> :
-              <div className="studio">
-                <h2>{t("Checkout")}</h2>
-                <p>{t("Local demo · Use sample data only")}</p>
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    if(cloud){
-                      if(sending)return;
-                      send(true);
-                      try{
-                        await placeOrder(cart,Object.fromEntries(new FormData(e.currentTarget)));
-                        C([]);P("success");
-                        await refresh();
-                      }catch(err){
-                        await refresh();
-                        P("cart");fail(t(err.message==="Stock limit reached"?err.message:"Order failed"));
-                      }finally{send(false)}
-                      return;
-                    }
-                    const next = checkout(
-                      db,
-                      cart,
-                      Object.fromEntries(new FormData(e.currentTarget)),
-                    );
-                    if (!next) {
-                      P("cart");
-                      return;
-                    }
-                    save(next);
-                    C([]);
-                    P("success");
-                  }}
-                >
-                  {[
-                    ["name", "Full name"],
-                    ["address", "Delivery address"],
-                    ["phone", "Phone number"],
-                  ].map(([key, label]) => (
-                    <label key={key}>
-                      {t(label)}
-                      <input
-                        required
-                        name={key}
-                        defaultValue={profile?.[key]}
-                      />
+            {panel === "checkout" &&
+              (cloud && !user ? (
+                <div className="studio">
+                  <h2>{t("Sign in to order")}</h2>
+                  <button
+                    onClick={() => {
+                      A(false);
+                      P("login");
+                    }}
+                  >
+                    {t("Sign in")}
+                  </button>
+                </div>
+              ) : (
+                <div className="studio">
+                  <h2>{t("Checkout")}</h2>
+                  <p>{t("Local demo · Use sample data only")}</p>
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (cloud) {
+                        if (sending) return;
+                        send(true);
+                        try {
+                          await placeOrder(
+                            cart,
+                            deliveryFields(e.currentTarget),
+                          );
+                          C([]);
+                          P("success");
+                          await refresh();
+                        } catch (err) {
+                          await refresh();
+                          P("cart");
+                          fail(
+                            t(
+                              err instanceof Error &&
+                                err.message === "Stock limit reached"
+                                ? err.message
+                                : "Order failed",
+                            ),
+                          );
+                        } finally {
+                          send(false);
+                        }
+                        return;
+                      }
+                      const next = checkout(
+                        db,
+                        cart,
+                        deliveryFields(e.currentTarget),
+                      );
+                      if (!next) {
+                        P("cart");
+                        return;
+                      }
+                      save(next);
+                      C([]);
+                      P("success");
+                    }}
+                  >
+                    {(
+                      [
+                        ["name", "Full name"],
+                        ["address", "Delivery address"],
+                        ["phone", "Phone number"],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <label key={key}>
+                        {t(label)}
+                        <input
+                          required
+                          name={key}
+                          defaultValue={profile?.[key]}
+                        />
+                      </label>
+                    ))}
+                    <label>
+                      {t("Payment")}
+                      <select name="payment">
+                        {["Cash on delivery", "Demo card"].map((k) => (
+                          <option key={k} value={k}>
+                            {t(k)}
+                          </option>
+                        ))}
+                      </select>
                     </label>
-                  ))}
-                  <label>
-                    {t("Payment")}
-                    <select name="payment">
-                      {["Cash on delivery", "Demo card"].map((k) => (
-                        <option key={k} value={k}>
-                          {t(k)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <p>{t("Demo order — no payment is collected.")}</p>
-                  <h3>
-                    {t("Total")}: ${total}
-                  </h3>
-                  <button disabled={sending||blocked||!cart.length} className="primary">{sending?"…":t("Place demo order")}</button>
-                </form>
-              </div>
-            )}
+                    <p>{t("Demo order — no payment is collected.")}</p>
+                    <h3>
+                      {t("Total")}: ${total}
+                    </h3>
+                    <button
+                      disabled={sending || blocked || !cart.length}
+                      className="primary"
+                    >
+                      {sending ? "…" : t("Place demo order")}
+                    </button>
+                  </form>
+                </div>
+              ))}
             {panel === "success" && (
               <>
                 <h2 className="text-3xl font-bold text-(--cherry)">
